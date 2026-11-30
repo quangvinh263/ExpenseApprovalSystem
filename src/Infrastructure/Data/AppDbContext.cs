@@ -10,6 +10,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<User> Users => Set<User>();
     public DbSet<ExpenseRequest> ExpenseRequests => Set<ExpenseRequest>();
     public DbSet<ApprovalHistory> ApprovalHistories => Set<ApprovalHistory>();
+    public DbSet<DepartmentBudget> DepartmentBudgets => Set<DepartmentBudget>();
+    public DbSet<Project> Projects => Set<Project>();
 
     public async Task<ExpenseRequest?> GetExpenseRequestAsync(
         Guid expenseRequestId,
@@ -39,6 +41,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             department => department.Id == departmentId,
             cancellationToken);
 
+    public async Task<DepartmentBudget?> GetDepartmentBudgetAsync(
+        Guid departmentBudgetId,
+        CancellationToken cancellationToken = default) =>
+        await DepartmentBudgets.AsNoTracking().SingleOrDefaultAsync(
+            budget => budget.Id == departmentBudgetId,
+            cancellationToken);
+
+    public async Task<Project?> GetProjectAsync(
+        Guid projectId,
+        CancellationToken cancellationToken = default) =>
+        await Projects.AsNoTracking().SingleOrDefaultAsync(
+            project => project.Id == projectId,
+            cancellationToken);
+
     public async Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
         Guid expenseRequestId,
         CancellationToken cancellationToken = default) =>
@@ -50,6 +66,26 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public void AddExpenseRequest(ExpenseRequest expenseRequest) => ExpenseRequests.Add(expenseRequest);
     public void AddUser(User user) => Users.Add(user);
+    public void AddDepartmentBudget(DepartmentBudget departmentBudget) =>
+        DepartmentBudgets.Add(departmentBudget);
+
+    public void UpdateDepartmentBudget(
+        DepartmentBudget departmentBudget,
+        uint originalRowVersion)
+    {
+        DepartmentBudgets.Update(departmentBudget);
+        Entry(departmentBudget).Property(budget => budget.RowVersion).OriginalValue =
+            originalRowVersion;
+    }
+
+    public void AddProject(Project project) => Projects.Add(project);
+
+    public void UpdateProject(Project project, uint originalRowVersion)
+    {
+        Projects.Update(project);
+        Entry(project).Property(item => item.RowVersion).OriginalValue = originalRowVersion;
+    }
+
     public void UpdateExpenseRequest(ExpenseRequest expenseRequest, byte[] originalRowVersion)
     {
         ExpenseRequests.Update(expenseRequest);
@@ -123,6 +159,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.Property(request => request.Id).HasColumnType("uuid");
             entity.Property(request => request.RequesterId).HasColumnType("uuid").IsRequired();
             entity.Property(request => request.DepartmentId).HasColumnType("uuid").IsRequired();
+            entity.Property(request => request.ProjectId).HasColumnType("uuid");
             entity.Property(request => request.Amount).HasPrecision(18, 2).IsRequired();
             entity.Property(request => request.Category).HasMaxLength(50).IsRequired();
             entity.Property(request => request.Reason).HasColumnType("text").IsRequired();
@@ -144,6 +181,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.HasOne(request => request.Department)
                 .WithMany(department => department.ExpenseRequests)
                 .HasForeignKey(request => request.DepartmentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(request => request.Project)
+                .WithMany(project => project.ExpenseRequests)
+                .HasForeignKey(request => request.ProjectId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -168,6 +210,105 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             entity.HasOne(history => history.ActionByUser)
                 .WithMany(user => user.ApprovalHistories)
                 .HasForeignKey(history => history.ActionByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<DepartmentBudget>(entity =>
+        {
+            entity.ToTable("DepartmentBudgets", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_DepartmentBudgets_FiscalMonth",
+                    "\"FiscalMonth\" >= 1 AND \"FiscalMonth\" <= 12");
+                table.HasCheckConstraint(
+                    "CK_DepartmentBudgets_AllocatedAmount",
+                    "\"AllocatedAmount\" >= 0");
+            });
+            entity.HasKey(budget => budget.Id);
+            entity.Property(budget => budget.Id).HasColumnType("uuid");
+            entity.Property(budget => budget.DepartmentId).HasColumnType("uuid").IsRequired();
+            entity.Property(budget => budget.FiscalYear).IsRequired();
+            entity.Property(budget => budget.FiscalMonth).HasColumnType("smallint").IsRequired();
+            entity.Property(budget => budget.AllocatedAmount).HasPrecision(18, 2).IsRequired();
+            entity.Property(budget => budget.RowVersion).IsRowVersion();
+            entity.Property(budget => budget.CreatedAt)
+                .HasColumnType("timestamp with time zone")
+                .IsRequired();
+            entity.Property(budget => budget.CreatedBy).HasColumnType("uuid");
+            entity.Property(budget => budget.UpdatedAt)
+                .HasColumnType("timestamp with time zone")
+                .IsRequired();
+            entity.Property(budget => budget.UpdatedBy).HasColumnType("uuid");
+            entity.Property(budget => budget.IsDeleted)
+                .HasDefaultValue(false)
+                .IsRequired();
+            entity.HasIndex(budget => new
+                {
+                    budget.DepartmentId,
+                    budget.FiscalYear,
+                    budget.FiscalMonth
+                })
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+            entity.HasQueryFilter(budget => !budget.IsDeleted);
+
+            entity.HasOne(budget => budget.Department)
+                .WithMany(department => department.DepartmentBudgets)
+                .HasForeignKey(budget => budget.DepartmentId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(budget => budget.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(budget => budget.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(budget => budget.UpdatedByUser)
+                .WithMany()
+                .HasForeignKey(budget => budget.UpdatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Project>(entity =>
+        {
+            entity.ToTable("Projects", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_Projects_TotalBudget",
+                    "\"TotalBudget\" >= 0");
+                table.HasCheckConstraint(
+                    "CK_Projects_DateRange",
+                    "\"EndDate\" >= \"StartDate\"");
+            });
+            entity.HasKey(project => project.Id);
+            entity.Property(project => project.Id).HasColumnType("uuid");
+            entity.Property(project => project.Code).HasMaxLength(50).IsRequired();
+            entity.Property(project => project.Name).HasMaxLength(150).IsRequired();
+            entity.Property(project => project.TotalBudget).HasPrecision(18, 2).IsRequired();
+            entity.Property(project => project.StartDate).HasColumnType("date").IsRequired();
+            entity.Property(project => project.EndDate).HasColumnType("date").IsRequired();
+            entity.Property(project => project.IsActive).HasDefaultValue(true).IsRequired();
+            entity.Property(project => project.RowVersion).IsRowVersion();
+            entity.Property(project => project.CreatedAt)
+                .HasColumnType("timestamp with time zone")
+                .IsRequired();
+            entity.Property(project => project.CreatedBy).HasColumnType("uuid");
+            entity.Property(project => project.UpdatedAt)
+                .HasColumnType("timestamp with time zone")
+                .IsRequired();
+            entity.Property(project => project.UpdatedBy).HasColumnType("uuid");
+            entity.Property(project => project.IsDeleted)
+                .HasDefaultValue(false)
+                .IsRequired();
+            entity.HasIndex(project => project.Code)
+                .IsUnique()
+                .HasFilter("\"IsDeleted\" = false");
+            entity.HasQueryFilter(project => !project.IsDeleted);
+
+            entity.HasOne(project => project.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(project => project.CreatedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(project => project.UpdatedByUser)
+                .WithMany()
+                .HasForeignKey(project => project.UpdatedBy)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }

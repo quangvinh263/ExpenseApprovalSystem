@@ -92,6 +92,66 @@ namespace ExpenseApproval.Infrastructure.Migrations
                     b.ToTable("Departments", (string)null);
                 });
 
+            modelBuilder.Entity("ExpenseApproval.Domain.Entities.DepartmentBudget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("AllocatedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<short>("FiscalMonth")
+                        .HasColumnType("smallint");
+
+                    b.Property<int>("FiscalYear")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.HasIndex("UpdatedBy");
+
+                    b.HasIndex("DepartmentId", "FiscalYear", "FiscalMonth")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("DepartmentBudgets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DepartmentBudgets_AllocatedAmount", "\"AllocatedAmount\" >= 0");
+
+                            t.HasCheckConstraint("CK_DepartmentBudgets_FiscalMonth", "\"FiscalMonth\" >= 1 AND \"FiscalMonth\" <= 12");
+                        });
+                });
+
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.ExpenseRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -115,6 +175,9 @@ namespace ExpenseApproval.Infrastructure.Migrations
                         .HasColumnType("character varying(30)");
 
                     b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProjectId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Reason")
@@ -144,9 +207,83 @@ namespace ExpenseApproval.Infrastructure.Migrations
 
                     b.HasIndex("DepartmentId");
 
+                    b.HasIndex("ProjectId");
+
                     b.HasIndex("RequesterId");
 
                     b.ToTable("ExpenseRequests", (string)null);
+                });
+
+            modelBuilder.Entity("ExpenseApproval.Domain.Entities.Project", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("TotalBudget")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.HasIndex("UpdatedBy");
+
+                    b.ToTable("Projects", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Projects_DateRange", "\"EndDate\" >= \"StartDate\"");
+
+                            t.HasCheckConstraint("CK_Projects_TotalBudget", "\"TotalBudget\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.User", b =>
@@ -214,6 +351,31 @@ namespace ExpenseApproval.Infrastructure.Migrations
                     b.Navigation("ExpenseRequest");
                 });
 
+            modelBuilder.Entity("ExpenseApproval.Domain.Entities.DepartmentBudget", b =>
+                {
+                    b.HasOne("ExpenseApproval.Domain.Entities.User", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ExpenseApproval.Domain.Entities.Department", "Department")
+                        .WithMany("DepartmentBudgets")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ExpenseApproval.Domain.Entities.User", "UpdatedByUser")
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedByUser");
+
+                    b.Navigation("Department");
+
+                    b.Navigation("UpdatedByUser");
+                });
+
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.ExpenseRequest", b =>
                 {
                     b.HasOne("ExpenseApproval.Domain.Entities.Department", "Department")
@@ -221,6 +383,11 @@ namespace ExpenseApproval.Infrastructure.Migrations
                         .HasForeignKey("DepartmentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("ExpenseApproval.Domain.Entities.Project", "Project")
+                        .WithMany("ExpenseRequests")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ExpenseApproval.Domain.Entities.User", "Requester")
                         .WithMany("ExpenseRequests")
@@ -230,7 +397,26 @@ namespace ExpenseApproval.Infrastructure.Migrations
 
                     b.Navigation("Department");
 
+                    b.Navigation("Project");
+
                     b.Navigation("Requester");
+                });
+
+            modelBuilder.Entity("ExpenseApproval.Domain.Entities.Project", b =>
+                {
+                    b.HasOne("ExpenseApproval.Domain.Entities.User", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ExpenseApproval.Domain.Entities.User", "UpdatedByUser")
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedByUser");
+
+                    b.Navigation("UpdatedByUser");
                 });
 
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.User", b =>
@@ -245,6 +431,8 @@ namespace ExpenseApproval.Infrastructure.Migrations
 
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.Department", b =>
                 {
+                    b.Navigation("DepartmentBudgets");
+
                     b.Navigation("ExpenseRequests");
 
                     b.Navigation("Users");
@@ -253,6 +441,11 @@ namespace ExpenseApproval.Infrastructure.Migrations
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.ExpenseRequest", b =>
                 {
                     b.Navigation("ApprovalHistories");
+                });
+
+            modelBuilder.Entity("ExpenseApproval.Domain.Entities.Project", b =>
+                {
+                    b.Navigation("ExpenseRequests");
                 });
 
             modelBuilder.Entity("ExpenseApproval.Domain.Entities.User", b =>

@@ -9,5 +9,6 @@ public record Department
     public DateTimeOffset CreatedAt { get; init; }
 
     public ICollection<User> Users { get; init; } = new List<User>();
+    public ICollection<DepartmentBudget> DepartmentBudgets { get; init; } = new List<DepartmentBudget>();
     public ICollection<ExpenseRequest> ExpenseRequests { get; init; } = new List<ExpenseRequest>();
 }

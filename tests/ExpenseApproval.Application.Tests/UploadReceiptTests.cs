@@ -255,6 +255,16 @@ public sealed class UploadReceiptTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<Department?>(null);
 
+        public Task<DepartmentBudget?> GetDepartmentBudgetAsync(
+            Guid departmentBudgetId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<DepartmentBudget?>(null);
+
+        public Task<Project?> GetProjectAsync(
+            Guid projectId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<Project?>(null);
+
         public Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
             Guid expenseRequestId,
             CancellationToken cancellationToken = default) =>
@@ -262,6 +272,10 @@ public sealed class UploadReceiptTests
 
         public void AddExpenseRequest(ExpenseRequest expenseRequest) { }
         public void AddUser(User user) { }
+        public void AddDepartmentBudget(DepartmentBudget departmentBudget) { }
+        public void UpdateDepartmentBudget(DepartmentBudget departmentBudget, uint originalRowVersion) { }
+        public void AddProject(Project project) { }
+        public void UpdateProject(Project project, uint originalRowVersion) { }
 
         public void UpdateExpenseRequest(
             ExpenseRequest expenseRequest,
