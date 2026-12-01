@@ -21,6 +21,7 @@ public sealed class ExpensesControllerTests
         var sender = new Mock<ISender>();
         var departmentId = Guid.NewGuid();
         var requesterId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
         sender
             .Setup(mock => mock.Send(
@@ -31,6 +32,7 @@ public sealed class ExpensesControllerTests
                 var command = Assert.IsType<CreateExpenseCommand>(request);
                 Assert.Equal(requesterId, command.RequesterId);
                 Assert.Equal(departmentId, command.DepartmentId);
+                Assert.Equal(projectId, command.ProjectId);
             })
             .ReturnsAsync(expenseId);
 
@@ -40,12 +42,80 @@ public sealed class ExpensesControllerTests
                 departmentId,
                 125,
                 "Travel",
-                "Business travel"),
+                "Business travel",
+                projectId),
             CancellationToken.None);
 
         var created = Assert.IsType<CreatedResult>(result);
         Assert.Equal(StatusCodes.Status201Created, created.StatusCode);
         Assert.Equal($"/api/expenses/{expenseId}", created.Location);
+    }
+
+    [Fact]
+    public async Task Create_returns_unprocessable_entity_for_invalid_project()
+    {
+        var sender = new Mock<ISender>();
+        sender
+            .Setup(mock => mock.Send(
+                It.IsAny<CreateExpenseCommand>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new BudgetEnforcementException("Project is inactive."));
+
+        var controller = CreateController(sender, Guid.NewGuid());
+        var result = await controller.Create(
+            new ExpensesController.CreateExpenseRequest(
+                Guid.NewGuid(),
+                125m,
+                "Travel",
+                "Business travel",
+                Guid.NewGuid()),
+            CancellationToken.None);
+
+        Assert.Equal(
+            StatusCodes.Status422UnprocessableEntity,
+            Assert.IsType<UnprocessableEntityObjectResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public async Task Submit_returns_unprocessable_entity_for_budget_failure()
+    {
+        var sender = new Mock<ISender>();
+        sender
+            .Setup(mock => mock.Send(
+                It.IsAny<SubmitExpenseCommand>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new BudgetEnforcementException("Budget exceeded."));
+
+        var controller = CreateController(sender, Guid.NewGuid());
+        var result = await controller.Submit(
+            Guid.NewGuid(),
+            new ExpensesController.SubmitExpenseRequest([1]),
+            CancellationToken.None);
+
+        Assert.Equal(
+            StatusCodes.Status422UnprocessableEntity,
+            Assert.IsType<UnprocessableEntityObjectResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public async Task Approve_returns_unprocessable_entity_for_budget_failure()
+    {
+        var sender = new Mock<ISender>();
+        sender
+            .Setup(mock => mock.Send(
+                It.IsAny<ApproveExpenseCommand>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new BudgetEnforcementException("Budget changed."));
+
+        var controller = CreateController(sender, Guid.NewGuid());
+        var result = await controller.Approve(
+            Guid.NewGuid(),
+            new ExpensesController.ExpenseActionRequest(null, [1]),
+            CancellationToken.None);
+
+        Assert.Equal(
+            StatusCodes.Status422UnprocessableEntity,
+            Assert.IsType<UnprocessableEntityObjectResult>(result).StatusCode);
     }
 
     [Fact]
@@ -127,6 +197,38 @@ public sealed class ExpensesControllerTests
         Assert.Equal(
             StatusCodes.Status404NotFound,
             Assert.IsType<NotFoundResult>(result).StatusCode);
+    }
+
+    [Fact]
+    public async Task Get_returns_project_id_in_expense_response()
+    {
+        var sender = new Mock<ISender>();
+        var projectId = Guid.NewGuid();
+        sender
+            .Setup(mock => mock.Send(
+                It.IsAny<GetExpenseQuery>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ExpenseDetails(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                projectId,
+                100m,
+                "Travel",
+                "Business travel",
+                "Draft",
+                null,
+                DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow,
+                [1]));
+
+        var controller = CreateController(sender, Guid.NewGuid());
+        var result = await controller.Get(Guid.NewGuid(), CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var response = Assert.IsType<ApiResponse<ExpensesController.ExpenseDetailsResponse>>(
+            ok.Value);
+        Assert.Equal(projectId, response.Data.ProjectId);
     }
 
     [Fact]

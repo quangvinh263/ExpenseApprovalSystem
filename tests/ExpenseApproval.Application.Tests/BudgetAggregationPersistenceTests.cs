@@ -85,6 +85,49 @@ public sealed class BudgetAggregationPersistenceTests
         Assert.Equal(0m, totals.SpentAmount);
     }
 
+    [Fact]
+    public async Task Department_totals_can_exclude_the_expense_being_approved()
+    {
+        await using var context = CreateContext();
+        var departmentId = Guid.NewGuid();
+        var periodStart = new DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero);
+        var current = CreateExpense(departmentId, null, "PendingApproval", 25, periodStart);
+        context.ExpenseRequests.AddRange(
+            current,
+            CreateExpense(departmentId, null, "PendingApproval", 15, periodStart));
+        await context.SaveChangesAsync();
+
+        var totals = await context.GetDepartmentBudgetTotalsAsync(
+            departmentId,
+            2026,
+            4,
+            current.Id);
+
+        Assert.Equal(15m, totals.CommittedAmount);
+        Assert.Equal(0m, totals.SpentAmount);
+    }
+
+    [Fact]
+    public async Task Project_totals_can_exclude_the_expense_being_approved()
+    {
+        await using var context = CreateContext();
+        var projectId = Guid.NewGuid();
+        var createdAt = new DateTimeOffset(2026, 4, 1, 0, 0, 0, TimeSpan.Zero);
+        var current = CreateExpense(Guid.NewGuid(), projectId, "PendingApproval", 25, createdAt);
+        context.ExpenseRequests.AddRange(
+            current,
+            CreateExpense(Guid.NewGuid(), projectId, "Approved", 15, createdAt));
+        await context.SaveChangesAsync();
+
+        var totals = await context.GetProjectBudgetTotalsAsync(
+            [projectId],
+            current.Id);
+
+        var result = Assert.Single(totals);
+        Assert.Equal(15m, result.CommittedAmount);
+        Assert.Equal(0m, result.SpentAmount);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

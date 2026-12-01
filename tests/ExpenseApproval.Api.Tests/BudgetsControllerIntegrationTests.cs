@@ -38,6 +38,13 @@ public sealed class BudgetsControllerIntegrationTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync((DepartmentBudget?)null);
         factory.DbContextMock
+            .Setup(context => context.GetDepartmentBudgetTotalsAsync(
+                departmentId,
+                2026,
+                4,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ExpenseApproval.Application.Budgets.BudgetTotals(0m, 0m));
+        factory.DbContextMock
             .Setup(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(1);
         DepartmentBudget? created = null;

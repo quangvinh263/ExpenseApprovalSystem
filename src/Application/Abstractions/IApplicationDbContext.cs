@@ -37,6 +37,13 @@ public interface IApplicationDbContext
         int fiscalMonth,
         CancellationToken cancellationToken = default);
 
+    Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        Guid excludedExpenseRequestId,
+        CancellationToken cancellationToken = default);
+
     Task<Project?> GetProjectAsync(
         Guid projectId,
         CancellationToken cancellationToken = default);
@@ -53,6 +60,11 @@ public interface IApplicationDbContext
         IReadOnlyCollection<Guid> projectIds,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+        IReadOnlyCollection<Guid> projectIds,
+        Guid excludedExpenseRequestId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
         Guid expenseRequestId,
         CancellationToken cancellationToken = default);
@@ -65,6 +77,9 @@ public interface IApplicationDbContext
     void UpdateProject(Project project, uint originalRowVersion);
     void UpdateExpenseRequest(ExpenseRequest expenseRequest, byte[] originalRowVersion);
     void AddApprovalHistory(ApprovalHistory approvalHistory);
+
+    Task<IApplicationDbTransaction> BeginSerializableTransactionAsync(
+        CancellationToken cancellationToken = default);
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

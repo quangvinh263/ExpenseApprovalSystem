@@ -172,6 +172,9 @@ if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
                 ArgumentException => (StatusCodes.Status400BadRequest, "Invalid request"),
                 UnauthorizedAccessException => (StatusCodes.Status403Forbidden, "Forbidden"),
                 KeyNotFoundException => (StatusCodes.Status404NotFound, "Not found"),
+                BudgetEnforcementException => (
+                    StatusCodes.Status422UnprocessableEntity,
+                    "Unprocessable request"),
                 InvalidOperationException => (StatusCodes.Status409Conflict, "Conflict"),
                 _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred")
             };

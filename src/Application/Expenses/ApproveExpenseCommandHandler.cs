@@ -12,6 +12,9 @@ public sealed class ApproveExpenseCommandHandler(IApplicationDbContext dbContext
         ApproveExpenseCommand request,
         CancellationToken cancellationToken)
     {
+        await using var transaction = await dbContext.BeginSerializableTransactionAsync(
+            cancellationToken);
+
         var expenseRequest = await dbContext.GetExpenseRequestAsync(
             request.ExpenseRequestId,
             cancellationToken);
@@ -35,6 +38,12 @@ public sealed class ApproveExpenseCommandHandler(IApplicationDbContext dbContext
         var approver = await dbContext.GetUserAsync(request.ApproverId, cancellationToken);
         ApproverAuthorizationPolicy.EnsureCanAct(expenseRequest, approver);
 
+        await ExpenseBudgetEnforcer.EnsureAvailableAsync(
+            dbContext,
+            expenseRequest,
+            excludeCurrentExpense: true,
+            cancellationToken);
+
         var now = DateTimeOffset.UtcNow;
         var approvedExpenseRequest = ExpenseWorkflow.Approve(
             expenseRequest,
@@ -55,7 +64,9 @@ public sealed class ApproveExpenseCommandHandler(IApplicationDbContext dbContext
         });
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return approvedExpenseRequest.Id;
     }
+
 }

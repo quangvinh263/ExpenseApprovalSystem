@@ -24,6 +24,7 @@ public sealed class GetExpenseQueryHandler(IApplicationDbContext dbContext)
             expense.Id,
             expense.RequesterId,
             expense.DepartmentId,
+            expense.ProjectId,
             expense.Amount,
             expense.Category,
             expense.Reason,

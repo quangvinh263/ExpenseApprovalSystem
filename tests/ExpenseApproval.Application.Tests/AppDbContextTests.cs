@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using Xunit;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ExpenseApproval.Application.Tests;
 
@@ -126,6 +127,45 @@ public sealed class AppDbContextTests
         await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
     }
 
+    [Fact]
+    public async Task Serialization_failure_during_save_becomes_conflict()
+    {
+        await using var context = CreateContext(new SerializationFailureInterceptor());
+        context.AddProject(CreateProject());
+
+        var exception = await Assert.ThrowsAsync<ConflictException>(
+            () => context.SaveChangesAsync());
+
+        Assert.IsType<DbUpdateException>(exception.InnerException);
+    }
+
+    [Fact]
+    public async Task Serializable_transaction_maps_commit_failure_to_conflict()
+    {
+        var inner = new FakeDbContextTransaction
+        {
+            CommitException = CreateSerializationFailure()
+        };
+        var transaction = new ApplicationDbTransaction(inner);
+
+        var exception = await Assert.ThrowsAsync<ConflictException>(
+            () => transaction.CommitAsync());
+
+        Assert.Same(inner.CommitException, exception.InnerException);
+    }
+
+    [Fact]
+    public async Task Serializable_transaction_disposal_rolls_back_uncommitted_work()
+    {
+        var inner = new FakeDbContextTransaction();
+        var transaction = new ApplicationDbTransaction(inner);
+
+        await transaction.DisposeAsync();
+
+        Assert.True(inner.Disposed);
+        Assert.True(inner.RolledBack);
+    }
+
     private static AppDbContext CreateContext(
         IInterceptor? interceptor = null)
     {
@@ -158,6 +198,58 @@ public sealed class AppDbContextTests
             return ValueTask.FromException<InterceptionResult<int>>(exception);
         }
     }
+
+    private sealed class SerializationFailureInterceptor : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<InterceptionResult<int>>(
+                new DbUpdateException(
+                    "Serialization failure.",
+                    CreateSerializationFailure()));
+    }
+
+    private sealed class FakeDbContextTransaction : IDbContextTransaction
+    {
+        public Guid TransactionId { get; } = Guid.NewGuid();
+        public Exception? CommitException { get; init; }
+        public bool Disposed { get; private set; }
+        public bool RolledBack { get; private set; }
+        private bool _committed;
+
+        public void Commit() { }
+        public Task CommitAsync(CancellationToken cancellationToken = default)
+        {
+            if (CommitException is not null)
+            {
+                return Task.FromException(CommitException);
+            }
+
+            _committed = true;
+            return Task.CompletedTask;
+        }
+
+        public void Rollback() { }
+        public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public void Dispose() => Disposed = true;
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            RolledBack = !_committed;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private static PostgresException CreateSerializationFailure() =>
+        new(
+            "could not serialize access due to concurrent update",
+            "ERROR",
+            "ERROR",
+            "40001");
 
     private static ExpenseRequest CreateRequest() =>
         new()

@@ -1,5 +1,6 @@
 using ExpenseApproval.Api.Auth;
 using ExpenseApproval.Api.Contracts;
+using ExpenseApproval.Application.Expenses;
 using ExpenseApproval.Application.Projects;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -77,6 +78,7 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Update(
         Guid id,
         [FromBody] UpdateProjectRequest request,
@@ -109,6 +111,10 @@ public sealed class ProjectsController(ISender sender) : ControllerBase
         catch (KeyNotFoundException)
         {
             return NotFound();
+        }
+        catch (BudgetEnforcementException exception)
+        {
+            return UnprocessableEntity(new { error = exception.Message });
         }
         catch (InvalidOperationException)
         {

@@ -275,6 +275,18 @@ public sealed class UploadReceiptTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new BudgetTotals(0m, 0m));
 
+        public Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+            Guid departmentId,
+            int fiscalYear,
+            int fiscalMonth,
+            Guid excludedExpenseRequestId,
+            CancellationToken cancellationToken = default) =>
+            GetDepartmentBudgetTotalsAsync(
+                departmentId,
+                fiscalYear,
+                fiscalMonth,
+                cancellationToken);
+
         public Task<Project?> GetProjectAsync(
             Guid projectId,
             CancellationToken cancellationToken = default) =>
@@ -295,6 +307,12 @@ public sealed class UploadReceiptTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ProjectBudgetTotals>>([]);
 
+        public Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+            IReadOnlyCollection<Guid> projectIds,
+            Guid excludedExpenseRequestId,
+            CancellationToken cancellationToken = default) =>
+            GetProjectBudgetTotalsAsync(projectIds, cancellationToken);
+
         public Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
             Guid expenseRequestId,
             CancellationToken cancellationToken = default) =>
@@ -314,12 +332,24 @@ public sealed class UploadReceiptTests
 
         public void AddApprovalHistory(ApprovalHistory approvalHistory) { }
 
+        public Task<IApplicationDbTransaction> BeginSerializableTransactionAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IApplicationDbTransaction>(new FakeTransaction());
+
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {
             SaveCount++;
             return SaveException is null
                 ? Task.FromResult(1)
                 : Task.FromException<int>(SaveException);
+        }
+
+        private sealed class FakeTransaction : IApplicationDbTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 }

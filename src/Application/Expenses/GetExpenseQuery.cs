@@ -8,6 +8,7 @@ public sealed record ExpenseDetails(
     Guid Id,
     Guid RequesterId,
     Guid DepartmentId,
+    Guid? ProjectId,
     decimal Amount,
     string Category,
     string Reason,

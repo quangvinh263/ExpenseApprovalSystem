@@ -324,6 +324,18 @@ public sealed class DepartmentBudgetApplicationTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(usage ?? new BudgetTotals(0m, 0m));
 
+        public Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+            Guid departmentId,
+            int fiscalYear,
+            int fiscalMonth,
+            Guid excludedExpenseRequestId,
+            CancellationToken cancellationToken = default) =>
+            GetDepartmentBudgetTotalsAsync(
+                departmentId,
+                fiscalYear,
+                fiscalMonth,
+                cancellationToken);
+
         public void AddDepartmentBudget(DepartmentBudget departmentBudget) =>
             Budget = departmentBudget;
 
@@ -371,6 +383,12 @@ public sealed class DepartmentBudgetApplicationTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ProjectBudgetTotals>>([]);
 
+        public Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+            IReadOnlyCollection<Guid> projectIds,
+            Guid excludedExpenseRequestId,
+            CancellationToken cancellationToken = default) =>
+            GetProjectBudgetTotalsAsync(projectIds, cancellationToken);
+
         public Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
             Guid expenseRequestId,
             CancellationToken cancellationToken = default) =>
@@ -382,5 +400,17 @@ public sealed class DepartmentBudgetApplicationTests
         public void UpdateProject(Project project, uint originalRowVersion) { }
         public void UpdateExpenseRequest(ExpenseRequest expenseRequest, byte[] originalRowVersion) { }
         public void AddApprovalHistory(ApprovalHistory approvalHistory) { }
+
+        public Task<IApplicationDbTransaction> BeginSerializableTransactionAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IApplicationDbTransaction>(new FakeTransaction());
+
+        private sealed class FakeTransaction : IApplicationDbTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }

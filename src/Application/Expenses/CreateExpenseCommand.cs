@@ -7,4 +7,5 @@ public sealed record CreateExpenseCommand(
     Guid DepartmentId,
     decimal Amount,
     string Category,
-    string Reason) : IRequest<Guid>;
+    string Reason,
+    Guid? ProjectId = null) : IRequest<Guid>;

@@ -1,4 +1,5 @@
 using ExpenseApproval.Application.Abstractions;
+using ExpenseApproval.Application.Expenses;
 using ExpenseApproval.Domain.Entities;
 using MediatR;
 
@@ -14,6 +15,9 @@ public sealed class SetDepartmentBudgetCommandHandler(IApplicationDbContext dbCo
         CancellationToken cancellationToken)
     {
         ValidateRequest(request);
+        await using var transaction = await dbContext.BeginSerializableTransactionAsync(
+            cancellationToken);
+
         var actor = await BudgetActorAuthorization.RequireActiveAdminOrAccountantAsync(
             dbContext,
             request.ActorId,
@@ -26,6 +30,17 @@ public sealed class SetDepartmentBudgetCommandHandler(IApplicationDbContext dbCo
         {
             throw new KeyNotFoundException(
                 $"Department '{request.DepartmentId}' was not found.");
+        }
+
+        var totals = await dbContext.GetDepartmentBudgetTotalsAsync(
+            request.DepartmentId,
+            request.FiscalYear,
+            request.FiscalMonth,
+            cancellationToken);
+        if (request.AllocatedAmount < totals.CommittedAmount + totals.SpentAmount)
+        {
+            throw new BudgetEnforcementException(
+                "The department budget cannot be lower than committed and spent expenses.");
         }
 
         var budget = await dbContext.GetDepartmentBudgetByPeriodAsync(
@@ -70,6 +85,7 @@ public sealed class SetDepartmentBudgetCommandHandler(IApplicationDbContext dbCo
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return new DepartmentBudgetResponse(
             budget.Id,

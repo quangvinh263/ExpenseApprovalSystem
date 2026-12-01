@@ -1,6 +1,7 @@
 using ExpenseApproval.Api.Auth;
 using ExpenseApproval.Api.Contracts;
 using ExpenseApproval.Application.Budgets;
+using ExpenseApproval.Application.Expenses;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -26,6 +27,7 @@ public sealed class BudgetsController(ISender sender) : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Set(
         [FromBody] SetDepartmentBudgetRequest request,
         CancellationToken cancellationToken)
@@ -55,6 +57,10 @@ public sealed class BudgetsController(ISender sender) : ControllerBase
         catch (KeyNotFoundException)
         {
             return NotFound();
+        }
+        catch (BudgetEnforcementException exception)
+        {
+            return UnprocessableEntity(new { error = exception.Message });
         }
         catch (InvalidOperationException)
         {

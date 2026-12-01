@@ -14,6 +14,9 @@ public sealed class SubmitExpenseCommandHandler(IApplicationDbContext dbContext)
         SubmitExpenseCommand request,
         CancellationToken cancellationToken)
     {
+        await using var transaction = await dbContext.BeginSerializableTransactionAsync(
+            cancellationToken);
+
         var expenseRequest = await dbContext.GetExpenseRequestAsync(
             request.ExpenseRequestId,
             cancellationToken);
@@ -65,6 +68,12 @@ public sealed class SubmitExpenseCommandHandler(IApplicationDbContext dbContext)
             throw new ArgumentException("Expense reason is required.");
         }
 
+        await ExpenseBudgetEnforcer.EnsureAvailableAsync(
+            dbContext,
+            expenseRequest,
+            excludeCurrentExpense: false,
+            cancellationToken);
+
         var currentApproverRole = expenseRequest.Amount <= TeamLeadApprovalLimit
             ? ExpenseWorkflow.TeamLead
             : ExpenseWorkflow.Manager;
@@ -89,7 +98,9 @@ public sealed class SubmitExpenseCommandHandler(IApplicationDbContext dbContext)
         });
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return submittedExpenseRequest.Id;
     }
+
 }

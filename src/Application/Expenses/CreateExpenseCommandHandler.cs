@@ -59,12 +59,23 @@ public sealed class CreateExpenseCommandHandler(IApplicationDbContext dbContext)
                 nameof(request.Reason));
         }
 
+        if (request.ProjectId is Guid projectId)
+        {
+            var project = await dbContext.GetProjectAsync(projectId, cancellationToken);
+            if (project is null || !project.IsActive)
+            {
+                throw new BudgetEnforcementException(
+                    "The selected project does not exist or is inactive.");
+            }
+        }
+
         var now = DateTimeOffset.UtcNow;
         var expenseRequest = new ExpenseRequest
         {
             Id = Guid.NewGuid(),
             RequesterId = request.RequesterId,
             DepartmentId = request.DepartmentId,
+            ProjectId = request.ProjectId,
             Amount = request.Amount,
             Category = request.Category,
             Reason = request.Reason.Trim(),

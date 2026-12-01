@@ -17,7 +17,8 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
         Guid DepartmentId,
         decimal Amount,
         string Category,
-        string Reason);
+        string Reason,
+        Guid? ProjectId = null);
     public sealed record SubmitExpenseRequest(byte[] RowVersion);
     public sealed record ExpenseActionRequest(string? Comment, byte[] RowVersion);
 
@@ -122,6 +123,7 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
                     expense.Id,
                     expense.RequesterId,
                     expense.DepartmentId,
+                    expense.ProjectId,
                     expense.Amount,
                     expense.Category,
                     expense.Reason,
@@ -141,6 +143,7 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
         Guid Id,
         Guid RequesterId,
         Guid DepartmentId,
+        Guid? ProjectId,
         decimal Amount,
         string Category,
         string Reason,
@@ -194,6 +197,7 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
     [HttpPost]
     [Authorize(Policy = "ExpenseCreator")]
     [ProducesResponseType(typeof(ApiResponse<Guid>), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Create(
         [FromBody] CreateExpenseRequest request,
         CancellationToken cancellationToken)
@@ -203,7 +207,8 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
             request.DepartmentId,
             request.Amount,
             request.Category,
-            request.Reason);
+            request.Reason,
+            request.ProjectId);
         try
         {
             var expenseRequestId = await sender.Send(command, cancellationToken);
@@ -220,6 +225,10 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
         {
             return StatusCode(StatusCodes.Status403Forbidden);
         }
+        catch (BudgetEnforcementException exception)
+        {
+            return UnprocessableEntity(new { error = exception.Message });
+        }
     }
 
     [HttpPost("{id:guid}/submit")]
@@ -227,6 +236,7 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<Guid>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Submit(
         Guid id,
         [FromBody] SubmitExpenseRequest request,
@@ -252,6 +262,10 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
         {
             return StatusCode(StatusCodes.Status403Forbidden);
         }
+        catch (BudgetEnforcementException exception)
+        {
+            return UnprocessableEntity(new { error = exception.Message });
+        }
         catch (InvalidOperationException)
         {
             return Conflict();
@@ -264,6 +278,7 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Approve(
         Guid id,
         [FromBody] ExpenseActionRequest request,
@@ -284,6 +299,10 @@ public sealed class ExpensesController(ISender sender) : ControllerBase
         catch (UnauthorizedAccessException)
         {
             return StatusCode(StatusCodes.Status403Forbidden);
+        }
+        catch (BudgetEnforcementException exception)
+        {
+            return UnprocessableEntity(new { error = exception.Message });
         }
         catch (InvalidOperationException)
         {

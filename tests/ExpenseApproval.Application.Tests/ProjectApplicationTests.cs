@@ -1,5 +1,6 @@
 using ExpenseApproval.Application.Abstractions;
 using ExpenseApproval.Application.Budgets;
+using ExpenseApproval.Application.Expenses;
 using ExpenseApproval.Application.Projects;
 using ExpenseApproval.Domain.Entities;
 using ExpenseApproval.Domain.Workflow;
@@ -9,6 +10,73 @@ namespace ExpenseApproval.Application.Tests;
 
 public sealed class ProjectApplicationTests
 {
+    [Fact]
+    public async Task Create_expense_accepts_active_project_and_query_returns_project_id()
+    {
+        var department = CreateDepartment();
+        var requester = CreateUser(ExpenseWorkflow.Employee, departmentId: department.Id);
+        var project = CreateProject("PRJ-001", rowVersion: 1);
+        var dbContext = new FakeDbContext(
+            requester,
+            [project],
+            department: department);
+
+        var expenseId = await new CreateExpenseCommandHandler(dbContext).Handle(
+            new CreateExpenseCommand(
+                requester.Id,
+                department.Id,
+                125m,
+                "Travel",
+                "Business travel",
+                project.Id),
+            CancellationToken.None);
+        var details = await new GetExpenseQueryHandler(dbContext).Handle(
+            new GetExpenseQuery(expenseId),
+            CancellationToken.None);
+
+        Assert.Equal(project.Id, Assert.Single(dbContext.Expenses).ProjectId);
+        Assert.Equal(project.Id, details.ProjectId);
+        Assert.Equal(ExpenseWorkflow.Draft, dbContext.Expenses.Single().Status);
+    }
+
+    [Fact]
+    public async Task Create_expense_rejects_missing_inactive_or_deleted_project()
+    {
+        var department = CreateDepartment();
+        var requester = CreateUser(ExpenseWorkflow.Employee, departmentId: department.Id);
+        var inactive = CreateProject("INACTIVE", rowVersion: 1) with { IsActive = false };
+        var deleted = CreateProject("DELETED", rowVersion: 2) with { IsDeleted = true };
+        var cases = new[]
+        {
+            (Project: inactive, AvailableProjects: (IReadOnlyCollection<Project>)[inactive]),
+            (Project: deleted, AvailableProjects: (IReadOnlyCollection<Project>)[deleted]),
+            (Project: CreateProject("MISSING", rowVersion: 3),
+                AvailableProjects: (IReadOnlyCollection<Project>)[])
+        };
+
+        foreach (var testCase in cases)
+        {
+            var dbContext = new FakeDbContext(
+                requester,
+                testCase.AvailableProjects,
+                department: department);
+
+            await Assert.ThrowsAsync<BudgetEnforcementException>(() =>
+                new CreateExpenseCommandHandler(dbContext).Handle(
+                    new CreateExpenseCommand(
+                        requester.Id,
+                        department.Id,
+                        125m,
+                        "Travel",
+                        "Business travel",
+                        testCase.Project.Id),
+                    CancellationToken.None));
+
+            Assert.Empty(dbContext.Expenses);
+            Assert.Equal(0, dbContext.SaveCount);
+        }
+    }
+
     [Fact]
     public async Task Create_trims_fields_and_sets_audit_actor()
     {
@@ -284,6 +352,18 @@ public sealed class ProjectApplicationTests
             IsActive = true
         };
 
+    private static User CreateUser(string role, Guid? departmentId) =>
+        CreateUser(role) with { DepartmentId = departmentId };
+
+    private static Department CreateDepartment() =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "Finance",
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
     private static Project CreateProject(string code, uint rowVersion) =>
         new()
         {
@@ -302,14 +382,17 @@ public sealed class ProjectApplicationTests
     private sealed class FakeDbContext(
         User actor,
         IReadOnlyCollection<Project>? projects = null,
-        IReadOnlyCollection<ProjectBudgetTotals>? projectTotals = null)
+        IReadOnlyCollection<ProjectBudgetTotals>? projectTotals = null,
+        Department? department = null)
         : IApplicationDbContext
     {
         private readonly List<Project> _projects = projects?.ToList() ?? [];
+        private readonly List<ExpenseRequest> _expenses = [];
         private readonly IReadOnlyCollection<ProjectBudgetTotals> _projectTotals =
             projectTotals ?? [];
 
         public IReadOnlyList<Project> Projects => _projects;
+        public IReadOnlyList<ExpenseRequest> Expenses => _expenses;
         public uint? OriginalRowVersion { get; private set; }
         public int SaveCount { get; private set; }
 
@@ -365,7 +448,7 @@ public sealed class ProjectApplicationTests
         public Task<ExpenseRequest?> GetExpenseRequestAsync(
             Guid expenseRequestId,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<ExpenseRequest?>(null);
+            Task.FromResult(_expenses.SingleOrDefault(expense => expense.Id == expenseRequestId));
 
         public Task<User?> GetUserByEmailAsync(
             string email,
@@ -375,7 +458,7 @@ public sealed class ProjectApplicationTests
         public Task<Department?> GetDepartmentAsync(
             Guid departmentId,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<Department?>(null);
+            Task.FromResult(department?.Id == departmentId ? department : null);
 
         public Task<DepartmentBudget?> GetDepartmentBudgetAsync(
             Guid departmentBudgetId,
@@ -396,16 +479,47 @@ public sealed class ProjectApplicationTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new BudgetTotals(0m, 0m));
 
+        public Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+            Guid departmentId,
+            int fiscalYear,
+            int fiscalMonth,
+            Guid excludedExpenseRequestId,
+            CancellationToken cancellationToken = default) =>
+            GetDepartmentBudgetTotalsAsync(
+                departmentId,
+                fiscalYear,
+                fiscalMonth,
+                cancellationToken);
+
+        public Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+            IReadOnlyCollection<Guid> projectIds,
+            Guid excludedExpenseRequestId,
+            CancellationToken cancellationToken = default) =>
+            GetProjectBudgetTotalsAsync(projectIds, cancellationToken);
+
         public Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
             Guid expenseRequestId,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalHistory>>([]);
 
-        public void AddExpenseRequest(ExpenseRequest expenseRequest) { }
+        public void AddExpenseRequest(ExpenseRequest expenseRequest) =>
+            _expenses.Add(expenseRequest);
         public void AddUser(User user) { }
         public void AddDepartmentBudget(DepartmentBudget departmentBudget) { }
         public void UpdateDepartmentBudget(DepartmentBudget budget, uint originalRowVersion) { }
         public void UpdateExpenseRequest(ExpenseRequest expenseRequest, byte[] originalRowVersion) { }
         public void AddApprovalHistory(ApprovalHistory approvalHistory) { }
+
+        public Task<IApplicationDbTransaction> BeginSerializableTransactionAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IApplicationDbTransaction>(new FakeTransaction());
+
+        private sealed class FakeTransaction : IApplicationDbTransaction
+        {
+            public Task CommitAsync(CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }

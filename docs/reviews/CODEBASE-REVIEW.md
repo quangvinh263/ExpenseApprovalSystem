@@ -179,5 +179,41 @@ Giữ nguyên có chủ ý:
   24 API), 0 failed.
 - Clean Architecture check: no EF Core, Npgsql, `DbSet`, or `IQueryable`
   references found in `src/Application`.
-- Budget reservation/enforcement during expense submission remains
-  intentionally out of scope.
+- Budget enforcement during expense submission was out of scope for Slice 2 and
+  is implemented in the Slice 3 section below.
+
+## Budget Management Slice 3 Review
+
+**Status:** Implemented; automated checks pass
+
+- `CreateExpenseCommand` accepts nullable `ProjectId`; creation requires a
+  matching, active, non-deleted Project when supplied. Expense details now
+  return `ProjectId`.
+- Submit and Approve validate the selected budget pool inside a typed
+  `SERIALIZABLE` transaction. Approve excludes the current pending request
+  from committed totals; rejected expenses release funds through status-based
+  aggregation.
+- Department and Project ceiling changes use the same transaction boundary and
+  reject amounts below current committed plus spent obligations.
+- Infrastructure maps PostgreSQL SQLSTATE `40001` and EF optimistic concurrency
+  failures to conflict exceptions; unrelated persistence failures remain
+  explicit.
+- API contracts expose `ProjectId` and map budget/project business failures to
+  `422`, while existing malformed-input and conflict mappings remain intact.
+- Application tests cover exact/over-budget boundaries, missing budgets,
+  inactive Projects, Approve self-exclusion, rejection release, simultaneous
+  submissions, ceiling safeguards, transaction error translation, and
+  aggregate exclusion. API tests exercise isolated HTTP workflows for both
+  budget pools and verify `422` without partial writes.
+- Clean Architecture check: no EF Core, Npgsql, or `IQueryable` references are
+  present in `src/Application`; Infrastructure owns EF transaction mechanics.
+- Tests use isolated in-memory/stateful test persistence and do not connect to
+  developer PostgreSQL or invoke startup migrations. PostgreSQL SSI behavior
+  has not been exercised against a live PostgreSQL instance in this task.
+
+### Slice 3 Verification
+
+- `dotnet build .\ExpenseApproval.slnx --no-restore`: passed with 0 warnings
+  and 0 errors.
+- `dotnet test .\ExpenseApproval.slnx --no-restore`: passed, 106 tests
+  (76 Application and 30 API), 0 failed.

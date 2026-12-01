@@ -2,6 +2,7 @@ using ExpenseApproval.Application.Abstractions;
 using ExpenseApproval.Application.Budgets;
 using ExpenseApproval.Domain.Entities;
 using ExpenseApproval.Domain.Workflow;
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -71,7 +72,33 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         Guid departmentId,
         int fiscalYear,
         int fiscalMonth,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        await GetDepartmentBudgetTotalsAsync(
+            departmentId,
+            fiscalYear,
+            fiscalMonth,
+            excludedExpenseRequestId: null,
+            cancellationToken);
+
+    public async Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        Guid excludedExpenseRequestId,
+        CancellationToken cancellationToken = default) =>
+        await GetDepartmentBudgetTotalsAsync(
+            departmentId,
+            fiscalYear,
+            fiscalMonth,
+            (Guid?)excludedExpenseRequestId,
+            cancellationToken);
+
+    private async Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        Guid? excludedExpenseRequestId,
+        CancellationToken cancellationToken)
     {
         var periodStart = new DateTimeOffset(
             fiscalYear,
@@ -88,6 +115,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .Where(request =>
                 request.DepartmentId == departmentId &&
                 request.ProjectId == null &&
+                (!excludedExpenseRequestId.HasValue ||
+                 request.Id != excludedExpenseRequestId.Value) &&
                 request.CreatedAt >= periodStart &&
                 request.CreatedAt < periodEnd &&
                 (request.Status == ExpenseWorkflow.PendingApproval ||
@@ -140,7 +169,25 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     public async Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
         IReadOnlyCollection<Guid> projectIds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        await GetProjectBudgetTotalsAsync(
+            projectIds,
+            excludedExpenseRequestId: null,
+            cancellationToken);
+
+    public async Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+        IReadOnlyCollection<Guid> projectIds,
+        Guid excludedExpenseRequestId,
+        CancellationToken cancellationToken = default) =>
+        await GetProjectBudgetTotalsAsync(
+            projectIds,
+            (Guid?)excludedExpenseRequestId,
+            cancellationToken);
+
+    private async Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+        IReadOnlyCollection<Guid> projectIds,
+        Guid? excludedExpenseRequestId,
+        CancellationToken cancellationToken)
     {
         if (projectIds.Count == 0)
         {
@@ -151,6 +198,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             .Where(request =>
                 request.ProjectId.HasValue &&
                 projectIds.Contains(request.ProjectId.Value) &&
+                (!excludedExpenseRequestId.HasValue ||
+                 request.Id != excludedExpenseRequestId.Value) &&
                 (request.Status == ExpenseWorkflow.PendingApproval ||
                  request.Status == ExpenseWorkflow.Approved ||
                  request.Status == ExpenseWorkflow.Paid))
@@ -167,6 +216,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                     .Sum(request => (decimal?)request.Amount) ?? 0m))
             .OrderBy(totals => totals.ProjectId)
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IApplicationDbTransaction> BeginSerializableTransactionAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var transaction = await Database.BeginTransactionAsync(
+            IsolationLevel.Serializable,
+            cancellationToken);
+
+        return new ApplicationDbTransaction(transaction);
     }
 
     public async Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
@@ -227,6 +286,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             throw new ConcurrencyConflictException(
                 "The record was modified by another operation.",
+                exception);
+        }
+        catch (Exception exception) when (PostgresSerializationFailure.Is(exception))
+        {
+            throw new ConflictException(
+                "The operation conflicted with a concurrent transaction.",
                 exception);
         }
         catch (DbUpdateException exception) when (IsBudgetOrProjectUniqueViolation(exception))

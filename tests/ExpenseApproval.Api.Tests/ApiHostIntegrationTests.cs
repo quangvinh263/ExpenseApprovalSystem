@@ -32,6 +32,20 @@ public sealed class ApiHostIntegrationTests
 internal sealed class TestApiFactory : WebApplicationFactory<Program>
 {
     private readonly Mock<IApplicationDbContext> _dbContext = new();
+    private readonly IApplicationDbContext? _testDbContext;
+
+    public TestApiFactory()
+    {
+        _dbContext
+            .Setup(context => context.BeginSerializableTransactionAsync(
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TestTransaction());
+    }
+
+    public TestApiFactory(IApplicationDbContext testDbContext)
+    {
+        _testDbContext = testDbContext;
+    }
 
     public Mock<IApplicationDbContext> DbContextMock => _dbContext;
 
@@ -57,7 +71,15 @@ internal sealed class TestApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IApplicationDbContext>();
-            services.AddSingleton(_dbContext.Object);
+            if (_testDbContext is null)
+            {
+                services.AddSingleton<IApplicationDbContext>(_dbContext.Object);
+            }
+            else
+            {
+                services.AddSingleton(_testDbContext);
+            }
+
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = TestAuthenticationHandler.TestSchemeName;
@@ -67,6 +89,14 @@ internal sealed class TestApiFactory : WebApplicationFactory<Program>
                 TestAuthenticationHandler.TestSchemeName,
                 _ => { });
         });
+    }
+
+    private sealed class TestTransaction : IApplicationDbTransaction
+    {
+        public Task CommitAsync(CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }
 
