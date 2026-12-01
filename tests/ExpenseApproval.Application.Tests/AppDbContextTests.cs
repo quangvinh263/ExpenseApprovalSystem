@@ -1,6 +1,9 @@
 using ExpenseApproval.Domain.Entities;
+using ExpenseApproval.Application.Abstractions;
 using ExpenseApproval.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using Xunit;
 
 namespace ExpenseApproval.Application.Tests;
@@ -99,13 +102,61 @@ public sealed class AppDbContextTests
         Assert.False(property.IsNullable);
     }
 
-    private static AppDbContext CreateContext()
+    [Theory]
+    [InlineData("IX_DepartmentBudgets_DepartmentId_FiscalYear_FiscalMonth")]
+    [InlineData("IX_Projects_Code")]
+    public async Task Known_unique_index_violations_become_conflicts(string constraintName)
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
+        await using var context = CreateContext(new UniqueViolationInterceptor(constraintName));
+        context.AddProject(CreateProject());
 
-        return new AppDbContext(options);
+        var exception = await Assert.ThrowsAsync<ConflictException>(
+            () => context.SaveChangesAsync());
+
+        Assert.Contains("already exists", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Unrelated_unique_constraint_violation_is_not_hidden()
+    {
+        await using var context = CreateContext(
+            new UniqueViolationInterceptor("IX_Users_Email"));
+        context.AddProject(CreateProject());
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+    }
+
+    private static AppDbContext CreateContext(
+        IInterceptor? interceptor = null)
+    {
+        var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString());
+        if (interceptor is not null)
+        {
+            optionsBuilder.AddInterceptors(interceptor);
+        }
+
+        return new AppDbContext(optionsBuilder.Options);
+    }
+
+    private sealed class UniqueViolationInterceptor(string constraintName)
+        : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var postgresException = new PostgresException(
+                "duplicate key",
+                "ERROR",
+                "ERROR",
+                PostgresErrorCodes.UniqueViolation,
+                constraintName: constraintName);
+            var exception = new DbUpdateException("Unique constraint violation.", postgresException);
+
+            return ValueTask.FromException<InterceptionResult<int>>(exception);
+        }
     }
 
     private static ExpenseRequest CreateRequest() =>
@@ -119,6 +170,19 @@ public sealed class AppDbContextTests
             Reason = "Business travel",
             Status = "Draft",
             RowVersion = [1],
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+
+    private static Project CreateProject() =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            Code = "PRJ-001",
+            Name = "Project",
+            TotalBudget = 100m,
+            StartDate = new DateOnly(2026, 1, 1),
+            EndDate = new DateOnly(2026, 12, 31),
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
         };

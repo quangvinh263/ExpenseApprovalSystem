@@ -147,3 +147,37 @@ Giữ nguyên có chủ ý:
 - Sai trạng thái ánh xạ thành `409`.
 - Mark Paid dùng `StatusCode(403)`.
 - Hướng phụ thuộc Domain -> Application -> Infrastructure được giữ đúng.
+
+## Budget Management Slice 2 Review
+
+**Status:** Implemented and verified
+
+- Added database-side department/project expense aggregation using the approved
+  status and ownership filters. Application receives typed totals and computes
+  `RemainingBudget`; no expense rows are materialized for aggregation.
+- Added department budget upsert/read handlers with active actor checks,
+  department-scoped Manager/TeamLead reads, audit fields, and `uint` RowVersion
+  checks.
+- Added Project create/update/soft-delete/list/detail handlers, case-sensitive
+  trimmed Code behavior, actor audit fields, and RowVersion checks.
+- Added `BudgetsController` and `ProjectsController` with role policies and
+  JWT-claim-derived actor IDs. Controllers dispatch through MediatR and do not
+  access `AppDbContext`.
+- Infrastructure maps only the named DepartmentBudget composite-key and
+  Project Code unique-index violations, plus EF concurrency failures, to
+  conflict exceptions. Other database errors are not translated to 409.
+- Added authenticated HTTP tests using a Testing-only host, fake
+  `IApplicationDbContext`, and test authentication. Testing skips startup
+  migrations and does not connect to developer PostgreSQL.
+- No Slice 2 schema migration was needed; Slice 1 already contains the required
+  persistence schema.
+
+### Slice 2 Verification
+
+- `dotnet build .\ExpenseApproval.slnx --no-restore`: passed, 0 warnings/errors.
+- `dotnet test .\ExpenseApproval.slnx`: passed, 78 tests (54 Application,
+  24 API), 0 failed.
+- Clean Architecture check: no EF Core, Npgsql, `DbSet`, or `IQueryable`
+  references found in `src/Application`.
+- Budget reservation/enforcement during expense submission remains
+  intentionally out of scope.

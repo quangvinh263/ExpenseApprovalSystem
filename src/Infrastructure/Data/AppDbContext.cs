@@ -1,11 +1,18 @@
 using ExpenseApproval.Application.Abstractions;
+using ExpenseApproval.Application.Budgets;
 using ExpenseApproval.Domain.Entities;
+using ExpenseApproval.Domain.Workflow;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace ExpenseApproval.Infrastructure.Data;
 
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IApplicationDbContext
 {
+    private const string DepartmentBudgetUniqueIndexName =
+        "IX_DepartmentBudgets_DepartmentId_FiscalYear_FiscalMonth";
+    private const string ProjectCodeUniqueIndexName = "IX_Projects_Code";
+
     public DbSet<Department> Departments => Set<Department>();
     public DbSet<User> Users => Set<User>();
     public DbSet<ExpenseRequest> ExpenseRequests => Set<ExpenseRequest>();
@@ -48,12 +55,119 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             budget => budget.Id == departmentBudgetId,
             cancellationToken);
 
+    public async Task<DepartmentBudget?> GetDepartmentBudgetByPeriodAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        CancellationToken cancellationToken = default) =>
+        await DepartmentBudgets.AsNoTracking().SingleOrDefaultAsync(
+            budget =>
+                budget.DepartmentId == departmentId &&
+                budget.FiscalYear == fiscalYear &&
+                budget.FiscalMonth == fiscalMonth,
+            cancellationToken);
+
+    public async Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        CancellationToken cancellationToken = default)
+    {
+        var periodStart = new DateTimeOffset(
+            fiscalYear,
+            fiscalMonth,
+            1,
+            0,
+            0,
+            0,
+            TimeSpan.Zero);
+        var periodEnd = fiscalYear == 9999 && fiscalMonth == 12
+            ? DateTimeOffset.MaxValue
+            : periodStart.AddMonths(1);
+        var eligibleExpenses = ExpenseRequests.AsNoTracking()
+            .Where(request =>
+                request.DepartmentId == departmentId &&
+                request.ProjectId == null &&
+                request.CreatedAt >= periodStart &&
+                request.CreatedAt < periodEnd &&
+                (request.Status == ExpenseWorkflow.PendingApproval ||
+                 request.Status == ExpenseWorkflow.Approved ||
+                 request.Status == ExpenseWorkflow.Paid));
+
+        return await eligibleExpenses
+            .GroupBy(_ => 1)
+            .Select(group => new BudgetTotals(
+                group
+                    .Where(request =>
+                        request.Status == ExpenseWorkflow.PendingApproval ||
+                        request.Status == ExpenseWorkflow.Approved)
+                    .Sum(request => (decimal?)request.Amount) ?? 0m,
+                group
+                    .Where(request => request.Status == ExpenseWorkflow.Paid)
+                    .Sum(request => (decimal?)request.Amount) ?? 0m))
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? new BudgetTotals(0m, 0m);
+    }
+
     public async Task<Project?> GetProjectAsync(
         Guid projectId,
         CancellationToken cancellationToken = default) =>
         await Projects.AsNoTracking().SingleOrDefaultAsync(
             project => project.Id == projectId,
             cancellationToken);
+
+    public async Task<Project?> GetProjectByCodeAsync(
+        string code,
+        CancellationToken cancellationToken = default) =>
+        await Projects.AsNoTracking().SingleOrDefaultAsync(
+            project => project.Code == code,
+            cancellationToken);
+
+    public async Task<IReadOnlyList<Project>> GetProjectsAsync(
+        bool? isActive,
+        CancellationToken cancellationToken = default)
+    {
+        var projects = Projects.AsNoTracking();
+        if (isActive.HasValue)
+        {
+            projects = projects.Where(project => project.IsActive == isActive.Value);
+        }
+
+        return await projects
+            .OrderBy(project => project.Code)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+        IReadOnlyCollection<Guid> projectIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (projectIds.Count == 0)
+        {
+            return [];
+        }
+
+        return await ExpenseRequests.AsNoTracking()
+            .Where(request =>
+                request.ProjectId.HasValue &&
+                projectIds.Contains(request.ProjectId.Value) &&
+                (request.Status == ExpenseWorkflow.PendingApproval ||
+                 request.Status == ExpenseWorkflow.Approved ||
+                 request.Status == ExpenseWorkflow.Paid))
+            .GroupBy(request => request.ProjectId!.Value)
+            .Select(group => new ProjectBudgetTotals(
+                group.Key,
+                group
+                    .Where(request =>
+                        request.Status == ExpenseWorkflow.PendingApproval ||
+                        request.Status == ExpenseWorkflow.Approved)
+                    .Sum(request => (decimal?)request.Amount) ?? 0m,
+                group
+                    .Where(request => request.Status == ExpenseWorkflow.Paid)
+                    .Sum(request => (decimal?)request.Amount) ?? 0m))
+            .OrderBy(totals => totals.ProjectId)
+            .ToListAsync(cancellationToken);
+    }
 
     public async Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
         Guid expenseRequestId,
@@ -112,10 +226,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         catch (DbUpdateConcurrencyException exception)
         {
             throw new ConcurrencyConflictException(
-                "The expense request was modified by another operation.",
+                "The record was modified by another operation.",
+                exception);
+        }
+        catch (DbUpdateException exception) when (IsBudgetOrProjectUniqueViolation(exception))
+        {
+            throw new ConflictException(
+                "A department budget for this period or project with this code already exists.",
                 exception);
         }
     }
+
+    private static bool IsBudgetOrProjectUniqueViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: DepartmentBudgetUniqueIndexName or ProjectCodeUniqueIndexName
+        };
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -249,7 +376,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                     budget.FiscalMonth
                 })
                 .IsUnique()
-                .HasFilter("\"IsDeleted\" = false");
+                .HasFilter("\"IsDeleted\" = false")
+                .HasDatabaseName(DepartmentBudgetUniqueIndexName);
             entity.HasQueryFilter(budget => !budget.IsDeleted);
 
             entity.HasOne(budget => budget.Department)
@@ -299,7 +427,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .IsRequired();
             entity.HasIndex(project => project.Code)
                 .IsUnique()
-                .HasFilter("\"IsDeleted\" = false");
+                .HasFilter("\"IsDeleted\" = false")
+                .HasDatabaseName(ProjectCodeUniqueIndexName);
             entity.HasQueryFilter(project => !project.IsDeleted);
 
             entity.HasOne(project => project.CreatedByUser)

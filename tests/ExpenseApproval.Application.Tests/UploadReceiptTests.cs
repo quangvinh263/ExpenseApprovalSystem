@@ -1,4 +1,5 @@
 using ExpenseApproval.Application.Abstractions;
+using ExpenseApproval.Application.Budgets;
 using ExpenseApproval.Application.Expenses;
 using ExpenseApproval.Domain.Entities;
 using ExpenseApproval.Domain.Workflow;
@@ -260,10 +261,39 @@ public sealed class UploadReceiptTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<DepartmentBudget?>(null);
 
+        public Task<DepartmentBudget?> GetDepartmentBudgetByPeriodAsync(
+            Guid departmentId,
+            int fiscalYear,
+            int fiscalMonth,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<DepartmentBudget?>(null);
+
+        public Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+            Guid departmentId,
+            int fiscalYear,
+            int fiscalMonth,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BudgetTotals(0m, 0m));
+
         public Task<Project?> GetProjectAsync(
             Guid projectId,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<Project?>(null);
+
+        public Task<Project?> GetProjectByCodeAsync(
+            string code,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<Project?>(null);
+
+        public Task<IReadOnlyList<Project>> GetProjectsAsync(
+            bool? isActive,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<Project>>([]);
+
+        public Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+            IReadOnlyCollection<Guid> projectIds,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProjectBudgetTotals>>([]);
 
         public Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
             Guid expenseRequestId,

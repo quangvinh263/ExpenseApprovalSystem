@@ -9,6 +9,7 @@ using ExpenseApproval.Application.Expenses;
 using ExpenseApproval.Api.Development;
 using ExpenseApproval.Infrastructure.Data;
 using ExpenseApproval.Infrastructure.Storage;
+using ExpenseApproval.Domain.Workflow;
 using Scalar.AspNetCore;
 using Microsoft.OpenApi.Models;
 using MediatR;
@@ -16,14 +17,17 @@ using MediatR;
 var builder = WebApplication.CreateBuilder(args);
 
 var jwtKey = builder.Configuration["Jwt:Key"];
-if (string.IsNullOrWhiteSpace(jwtKey))
+var isTesting = builder.Environment.IsEnvironment("Testing");
+if (string.IsNullOrWhiteSpace(jwtKey) && !isTesting)
 {
     throw new InvalidOperationException("Jwt:Key must be configured.");
 }
 
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+var authenticationBuilder = builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme);
+if (!string.IsNullOrWhiteSpace(jwtKey))
+{
+    authenticationBuilder.AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -39,6 +43,7 @@ builder.Services
             NameClaimType = System.Security.Claims.ClaimTypes.NameIdentifier
         };
     });
+}
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("ExpenseCreator", policy =>
@@ -50,6 +55,19 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("ExpensePayer", policy =>
         policy.RequireAuthenticatedUser()
             .RequireRole("Accountant", "Admin"));
+    options.AddPolicy(AuthorizationPolicies.DepartmentBudgetReader, policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireRole(
+                ExpenseWorkflow.Admin,
+                ExpenseWorkflow.Accountant,
+                ExpenseWorkflow.Manager,
+                ExpenseWorkflow.TeamLead));
+    options.AddPolicy(AuthorizationPolicies.DepartmentBudgetManager, policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireRole(ExpenseWorkflow.Admin, ExpenseWorkflow.Accountant));
+    options.AddPolicy(AuthorizationPolicies.ProjectManager, policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireRole(ExpenseWorkflow.Admin, ExpenseWorkflow.Accountant));
 });
 
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -121,8 +139,9 @@ builder.Services.AddOpenApi(options =>
 
 var app = builder.Build();
 
-await using (var migrationScope = app.Services.CreateAsyncScope())
+if (!app.Environment.IsEnvironment("Testing"))
 {
+    await using var migrationScope = app.Services.CreateAsyncScope();
     var dbContext = migrationScope.ServiceProvider.GetRequiredService<AppDbContext>();
     await dbContext.Database.MigrateAsync();
 }
@@ -136,7 +155,10 @@ if (app.Environment.IsDevelopment())
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await DevelopmentDataSeeder.SeedAsync(dbContext, seedPassword);
     }
+}
 
+if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+{
     app.UseExceptionHandler(errorApp =>
     {
         errorApp.Run(async context =>
@@ -176,3 +198,5 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.Run();
+
+public partial class Program { }

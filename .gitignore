@@ -6,6 +6,9 @@
 # Agent skills full repo (local only)
 agent-skills/
 
+# Agent working tasks
+tasks/
+
 # dotenv files
 .env
 

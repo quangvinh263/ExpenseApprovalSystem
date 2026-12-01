@@ -1,15 +1,21 @@
-# Spec: Budget Management — Slice 1: Domain and Persistence Foundation
+# Spec: Budget Management
 
 ## Objective
 
-Define the budget-management schema and deliver its first implementation slice:
-Domain records, the Application persistence contract, EF Core mappings, and an
-EF Core migration for department-month budgets, projects, and optional project
-assignment on expense requests.
+Define the budget-management schema and implementation slices for department
+and project budget administration, reporting, and persistence.
 
-This slice establishes persistence only. It documents the allocation and
-remaining-budget rules that subsequent Application slices must implement; it
-does not yet reserve/decrement budgets or expose budget-management APIs.
+Slice 1 establishes persistence. Slice 2 adds budget administration and
+read-only budget metrics through Application/API. Neither slice reserves or
+decrements a ceiling during expense submission.
+
+The approved Slice 2 capability map is
+[`CAPABILITY-MAP-budget-management-slice2.md`](../../CAPABILITY-MAP-budget-management-slice2.md),
+with module specifications:
+
+- [`SPEC-budget-aggregation.md`](./SPEC-budget-aggregation.md)
+- [`SPEC-department-budgets.md`](./SPEC-department-budgets.md)
+- [`SPEC-project-budgets.md`](./SPEC-project-budgets.md)
 
 ## Approved Assumptions and Decisions
 
@@ -110,8 +116,8 @@ slice.
 
 ## Budget Allocation and Remaining-Budget Rules
 
-These rules are the source of truth for future budget-enforcement behavior.
-They are not executed by this persistence-only slice.
+These rules govern Slice 2 reporting metrics and future budget enforcement.
+Slice 2 does not reject expense creation/submission for insufficient funds.
 
 ### Budget selection
 
@@ -135,19 +141,26 @@ They are not executed by this persistence-only slice.
 For either budget scope:
 
 ```text
-RemainingBudget = TotalBudget - SUM(ExpenseRequest.Amount)
+CommittedAmount = SUM(Amount where Status in { PendingApproval, Approved })
+SpentAmount = SUM(Amount where Status == Paid)
+RemainingBudget = AllocatedAmount/TotalBudget - CommittedAmount - SpentAmount
 ```
 
-Only requests in these statuses contribute:
+`CommittedAmount` includes:
 
 - `PendingApproval`
 - `Approved`
+
+`SpentAmount` includes:
+
 - `Paid`
 
 For a project, sum matching `ExpenseRequests.ProjectId`.
 For a department/month budget, sum requests with the matching
 `DepartmentId`, `ProjectId IS NULL`, and effective expense month/year.
-`Draft` and `Rejected` requests do not consume budget.
+`Draft`, `Submitted`, and `Rejected` requests do not contribute to either sum.
+Empty matching sets produce zero. Aggregation is read-only and must run
+server-side in Infrastructure; it never mutates the budget ceiling.
 
 “Trừ” is a derived commitment calculation, not an update to
 `AllocatedAmount`/`TotalBudget`. Future command handlers must make the
@@ -197,6 +210,67 @@ or configurable fiscal calendar.
   concurrency to `xmin` is out of scope.
 - `ExpenseRequest.ProjectId` is optional and its FK uses `DeleteBehavior.Restrict`.
 
+## Slice 2: Application and API
+
+The detailed contracts are defined in the three module specs linked above.
+This section is their common acceptance summary.
+
+### Shared aggregation
+
+- Department budget metrics filter by department, calendar year/month from
+  `ExpenseRequest.CreatedAt`, `ProjectId IS NULL`, and the approved statuses.
+- Project metrics filter by `ProjectId`; inactive projects remain reportable.
+- Project-linked expenses are never also included in department-budget totals.
+- Query sums in the database; Application abstractions return typed values and
+  never expose EF Core types, `IQueryable`, or provider entities.
+
+### Department budgets
+
+- `SetDepartmentBudgetCommand` upserts by
+  `(DepartmentId, FiscalYear, FiscalMonth)` among non-deleted rows.
+- Create requires no RowVersion. Update requires the current `uint` version
+  mapped to PostgreSQL `xmin`; missing/stale versions return `409 Conflict`.
+- A simultaneous create on the same unique key returns `409 Conflict`.
+- `GetDepartmentBudgetQuery` returns allocation, committed, spent, remaining,
+  period, department, and RowVersion.
+- `PUT /api/budgets` writes are limited to Admin/Accountant.
+- `GET /api/budgets?departmentId=&fiscalYear=&fiscalMonth=` is available to
+  Admin/Accountant for any department and Manager/TeamLead for their own active
+  department only. A cross-department request returns `403`.
+- Actor identity comes from JWT claims; Application verifies the actor is
+  active and uses their database department/role.
+
+### Projects
+
+- Commands: `CreateProjectCommand`, `UpdateProjectCommand`,
+  `DeleteProjectCommand`.
+- Queries: `GetProjectBudgetQuery`, `ListProjectsQuery`.
+- Project Code is trimmed, then compared case-sensitively as supported by its
+  PostgreSQL unique index. It can be reused after soft deletion.
+- Update and delete require current `uint RowVersion`; stale or missing values
+  return `409`. Code is immutable after creation.
+- Delete sets `IsDeleted` and audit metadata; it never physically deletes.
+- `GET /api/projects` supports optional `isActive`; omitted returns all
+  non-deleted projects. List ordering is by Code and each result includes
+  committed/spent/remaining metrics.
+- `GET /api/projects/{id}` includes metrics; inactive projects are readable,
+  soft-deleted projects return `404`.
+- All project reads and writes require an active Admin/Accountant user.
+- Project endpoints are tested through an actual HTTP integration test host
+  using `Microsoft.AspNetCore.Mvc.Testing` 9.x and isolated test persistence.
+
+### Concurrency and errors
+
+- `DepartmentBudget` and `Project` update concurrency uses PostgreSQL `xmin`
+  via `uint RowVersion`; it is not a physical table column.
+- Commands preserve the original concurrency token when persisting updates.
+- Only recognized concurrency and unique-key conflicts map to `409`; unrelated
+  persistence errors remain explicit failures and must not be hidden.
+- `ExpenseRequest.RowVersion` remains unchanged from Slice 1.
+- Metrics are not a reservation/locking mechanism. Concurrent expense
+  submissions cannot yet be rejected for exceeding remaining budget; this is a
+  future enforcement slice.
+
 ## Migration
 
 Generate migration `AddBudgetAndProjectManagement` in
@@ -229,7 +303,12 @@ dotnet ef migrations add AddBudgetAndProjectManagement `
 - `src/Application/Abstractions/IApplicationDbContext.cs` — persistence sets
 - `src/Infrastructure/Data/AppDbContext.cs` — EF mapping and filters
 - `src/Infrastructure/Migrations/` — generated migration and snapshot
+- `src/Application/Budgets/` — department budget commands/query
+- `src/Application/Projects/` — project commands/queries
+- `src/Api/Controllers/BudgetsController.cs` — department budget API
+- `src/Api/Controllers/ProjectsController.cs` — project API
 - `tests/ExpenseApproval.Application.Tests/` — domain/persistence model tests
+- `tests/ExpenseApproval.Api.Tests/` — authenticated HTTP integration tests
 - `docs/specs/SPEC-budget-management.md` — approved behavior contract
 
 ## Code Style
@@ -240,6 +319,9 @@ dotnet ef migrations add AddBudgetAndProjectManagement `
 - Use `decimal(18,2)` for money.
 - Use async database operations and pass `CancellationToken`.
 - Keep record state-changing operations concurrency-aware.
+- Use centralized role constants and thin API controllers.
+- Use `uint` JSON RowVersion values for the budget/project Npgsql `xmin`
+  concurrency contract; do not add EF Core types to Application.
 
 ## Testing Strategy
 
@@ -253,6 +335,11 @@ Domain/persistence tests must verify:
 - PostgreSQL-compatible RowVersion/concurrency metadata and migration SQL.
 - Existing tests remain green.
 
+Slice 2 Application tests must verify aggregation statuses and formulas,
+upsert/create/update/delete behaviors, soft-delete code reuse, and stale
+RowVersion conflicts. API integration tests must verify authenticated
+role/department scopes and all success/error response contracts.
+
 Verification commands:
 
 ```powershell
@@ -264,19 +351,20 @@ dotnet ef migrations list --project .\src\Infrastructure\ExpenseApproval.Infrast
 
 ## Boundaries
 
-- Always: implement only the persistence foundation in Slice 1; keep Domain
-  provider-independent; preserve existing expense data; verify Npgsql row
-  version semantics; run all tests.
+- Always: keep Domain provider-independent; preserve existing expense data;
+  verify Npgsql row version semantics; validate actors and role/department
+  scopes in Application; run all tests, including HTTP integration tests.
 - Ask first: changing existing department/project business ownership,
-  implementing budget enforcement in command handlers, changing the supplied
-  status set, or adding API/UI features.
+  rejecting expense submission for insufficient funds, changing the supplied
+  status set, or adding UI features.
 - Never: mutate allocated budget as a side effect of reading a request, count
   the same expense against both budget pools, hard-delete soft-deleted budget
   records, or introduce Infrastructure dependencies into Domain/Application.
 
 ## Success Criteria
 
-1. The schema and rules above are approved.
+1. The schema, aggregation, authorization, and API module specs above are
+   approved.
 2. `DepartmentBudget` and `Project` Domain records exist with the specified
    fields and navigations.
 3. `ExpenseRequest` has an optional `ProjectId` relationship.
@@ -285,9 +373,11 @@ dotnet ef migrations list --project .\src\Infrastructure\ExpenseApproval.Infrast
    filters, FKs, and provider-correct concurrency configuration.
 6. Migration `AddBudgetAndProjectManagement` upgrades and downgrades the schema
    without dropping or rewriting existing expense data.
-7. Full solution build and tests pass.
+7. Department and Project use cases and APIs meet the Slice 2 contracts.
+8. HTTP integration tests verify security boundaries.
+9. Full solution build and tests pass.
 
 ## Open Questions
 
-- None for this slice. Budget enforcement remains a later, separately
-  specified Application slice.
+- No open questions for Slices 1–2. Budget enforcement during expense
+  submission remains a later, separately specified slice.

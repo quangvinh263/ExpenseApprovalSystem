@@ -1,4 +1,5 @@
 using ExpenseApproval.Domain.Entities;
+using ExpenseApproval.Application.Budgets;
 
 namespace ExpenseApproval.Application.Abstractions;
 
@@ -24,8 +25,32 @@ public interface IApplicationDbContext
         Guid departmentBudgetId,
         CancellationToken cancellationToken = default);
 
+    Task<DepartmentBudget?> GetDepartmentBudgetByPeriodAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        CancellationToken cancellationToken = default);
+
+    Task<BudgetTotals> GetDepartmentBudgetTotalsAsync(
+        Guid departmentId,
+        int fiscalYear,
+        int fiscalMonth,
+        CancellationToken cancellationToken = default);
+
     Task<Project?> GetProjectAsync(
         Guid projectId,
+        CancellationToken cancellationToken = default);
+
+    Task<Project?> GetProjectByCodeAsync(
+        string code,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Project>> GetProjectsAsync(
+        bool? isActive,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ProjectBudgetTotals>> GetProjectBudgetTotalsAsync(
+        IReadOnlyCollection<Guid> projectIds,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ApprovalHistory>> GetApprovalHistoriesAsync(
